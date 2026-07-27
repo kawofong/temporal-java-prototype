@@ -1,0 +1,213 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "temporal-server",
+            "type": "shell",
+            "command": "source ~/.zshrc || mise run temporal:dev",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "isBackground": true,
+            "problemMatcher": [
+                {
+                    "pattern": [
+                        {
+                            "regexp": "^(NOMATCH)(.*)$",
+                            "file": 1,
+                            "message": 2,
+                            "kind": "file"
+                        }
+                    ],
+                    "background": {
+                        "activeOnStart": true,
+                        "beginsPattern": "Temporal CLI",
+                        "endsPattern": "Temporal Server:"
+                    }
+                }
+            ],
+            "presentation": {
+                "group": "temporal",
+                "reveal": "always",
+                "panel": "new"
+            }
+        },
+        {
+            "label": "worker",
+            "type": "shell",
+            "command": "source ~/.zshrc || mise run temporal:worker",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "isBackground": true,
+            "dependsOn": ["temporal-server"],
+            "problemMatcher": [
+                {
+                    "pattern": [
+                        {
+                            "regexp": "^(NOMATCH)(.*)$",
+                            "file": 1,
+                            "message": 2,
+                            "kind": "file"
+                        }
+                    ],
+                    "background": {
+                        "activeOnStart": true,
+                        "beginsPattern": "Starting WorkersApplication",
+                        "endsPattern": "Started WorkersApplication"
+                    }
+                }
+            ],
+            "presentation": {
+                "group": "temporal",
+                "reveal": "always",
+                "panel": "new"
+            }
+        },
+        {
+            "label": "api",
+            "type": "shell",
+            "command": "source ~/.zshrc || mise run api",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "isBackground": true,
+            "dependsOn": ["temporal-server"],
+            "problemMatcher": [
+                {
+                    "pattern": [
+                        {
+                            "regexp": "^(NOMATCH)(.*)$",
+                            "file": 1,
+                            "message": 2,
+                            "kind": "file"
+                        }
+                    ],
+                    "background": {
+                        "activeOnStart": true,
+                        "beginsPattern": "Starting ApiApplication",
+                        "endsPattern": "Started ApiApplication in "
+                    }
+                }
+            ],
+            "presentation": {
+                "group": "app",
+                "reveal": "always",
+                "panel": "new"
+            }
+        },
+        {
+            "label": "ui",
+            "type": "shell",
+            "command": "source ~/.zshrc || mise run app:dev",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "isBackground": true,
+            "problemMatcher": [],
+            "presentation": {
+                "group": "app",
+                "reveal": "always",
+                "panel": "new"
+            }
+        },
+        {
+            "label": "demo-setup",
+            "type": "shell",
+            "command": "source ~/.zshrc 2>/dev/null || true; mise run demo:setup",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "dependsOn": ["temporal-server"],
+            "problemMatcher": [],
+            "presentation": {
+                "group": "demo",
+                "reveal": "always",
+                "panel": "new"
+            }
+        },
+        {
+            "label": "Start Local",
+            "dependsOn": ["temporal-server", "demo-setup", "worker", "api", "ui"],
+            "problemMatcher": [],
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            }
+        },
+        {
+            "label": "worker (cloud)",
+            "type": "shell",
+            "command": "source ~/.zshrc || mise run temporal:worker",
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "env": {
+                    "MISE_ENV": "cloud"
+                }
+            },
+            "isBackground": true,
+            "problemMatcher": [
+                {
+                    "pattern": [
+                        {
+                            "regexp": "^(NOMATCH)(.*)$",
+                            "file": 1,
+                            "message": 2,
+                            "kind": "file"
+                        }
+                    ],
+                    "background": {
+                        "activeOnStart": true,
+                        "beginsPattern": "Starting WorkersApplication",
+                        "endsPattern": "Started WorkersApplication"
+                    }
+                }
+            ],
+            "presentation": {
+                "group": "cloud",
+                "reveal": "always",
+                "panel": "new"
+            }
+        },
+        {
+            "label": "api (cloud)",
+            "type": "shell",
+            "command": "source ~/.zshrc || mise run api",
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "env": {
+                    "MISE_ENV": "cloud"
+                }
+            },
+            "isBackground": true,
+            "problemMatcher": [
+                {
+                    "pattern": [
+                        {
+                            "regexp": "^(NOMATCH)(.*)$",
+                            "file": 1,
+                            "message": 2,
+                            "kind": "file"
+                        }
+                    ],
+                    "background": {
+                        "activeOnStart": true,
+                        "beginsPattern": "Starting ApiApplication",
+                        "endsPattern": "Started ApiApplication in "
+                    }
+                }
+            ],
+            "presentation": {
+                "group": "cloud",
+                "reveal": "always",
+                "panel": "new"
+            }
+        },
+        {
+            "label": "Start Cloud",
+            "dependsOn": ["api (cloud)", "worker (cloud)", "ui"],
+            "problemMatcher": [],
+            "group": "build"
+        }
+    ]
+}

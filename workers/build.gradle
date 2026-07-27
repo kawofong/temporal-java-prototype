@@ -1,0 +1,10 @@
+// Worker application module: headless process that registers and runs Temporal workers.
+// Hosts the workflow, activity, and Nexus implementations from the domain module.
+
+dependencies {
+    implementation 'io.temporal:temporal-spring-boot-starter:1.36.0'
+    implementation project(':domain')
+
+    testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}

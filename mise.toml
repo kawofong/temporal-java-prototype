@@ -1,0 +1,55 @@
+[tools]
+java = "21.0.2"
+gradle = "8.14.4"
+node = "22"
+temporal = "1.30.5"
+
+[tasks."temporal:dev"]
+description = "Run a local Temporal dev server (registers the example's custom search attribute)"
+run = "temporal server start-dev --search-attribute travelerId=Keyword --search-attribute tripStatus=Keyword --search-attribute destination=Keyword"
+
+[tasks."temporal:cloud:setup"]
+description = "Provision a Temporal Cloud namespace: register the search attribute and create the Nexus endpoint (reads credentials from .env.cloud, idempotent)"
+run = """
+if [ ! -f .env.cloud ]; then
+  echo "Error: .env.cloud not found. Copy .env.cloud.example to .env.cloud and fill it in." >&2
+  exit 1
+fi
+set -a
+. ./.env.cloud
+set +a
+./scripts/demo-setup.sh --target cloud
+"""
+
+[tasks."demo:setup"]
+description = "Set up the local environment: register the search attribute and create the Nexus endpoint (idempotent)"
+run = "./scripts/demo-setup.sh"
+
+[tasks."temporal:worker"]
+description = "Run the Spring Boot Temporal worker against the local dev server"
+run = "./gradlew :workers:bootRun"
+
+[tasks."api"]
+description = "Run the Spring Boot HTTP API server against the local dev server"
+run = "./gradlew :api:bootRun"
+
+[tasks."test"]
+description = "Run all Java tests"
+run = "./gradlew test"
+
+[tasks."clean"]
+description = "Clean build output: Gradle build/ and the app build (app/dist)"
+run = """
+./gradlew clean
+rm -rf app/dist
+"""
+
+[tasks."app:install"]
+description = "Install portal dependencies"
+dir = "app"
+run = "npm install"
+
+[tasks."app:dev"]
+description = "Run portal dev server"
+dir = "app"
+run = "npm run dev"

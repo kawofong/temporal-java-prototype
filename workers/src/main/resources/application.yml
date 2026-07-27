@@ -1,0 +1,21 @@
+spring:
+  main:
+    web-application-type: none
+  application:
+    name: prototype-workers
+  temporal:
+    connection:
+      target: ${TEMPORAL_TARGET:localhost:7233}
+    namespace: ${TEMPORAL_NAMESPACE:default}
+    workers-auto-discovery:
+      packages:
+        - io.temporal.prototype
+    workers:
+      # The booking orchestrator workflow + its activities (validate, reserve/cancel, issue).
+      - task-queue: booking-task-queue
+      # The payment Nexus service handler, plus the charge/refund workflows + activities it drives.
+      # Nexus pollers must be configured or the Nexus operations are never served.
+      - task-queue: payment-task-queue
+        capacity:
+          max-concurrent-nexus-task-executors: 100
+          max-concurrent-nexus-task-pollers: 5
