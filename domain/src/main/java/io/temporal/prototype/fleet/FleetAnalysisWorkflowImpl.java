@@ -28,7 +28,7 @@ public class FleetAnalysisWorkflowImpl implements FleetAnalysisWorkflow {
     private final FleetActivities activities = Workflow.newActivityStub(
         FleetActivities.class,
         ActivityOptions.newBuilder()
-            .setStartToCloseTimeout(Duration.ofSeconds(30))
+            .setStartToCloseTimeout(Duration.ofSeconds(2))
             .build());
 
     @WorkflowInit
