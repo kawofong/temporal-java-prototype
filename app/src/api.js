@@ -42,6 +42,14 @@ export const booking = {
     request('POST', `/api/v1/booking/${tripId}/itinerary`, update),
 }
 
+// FleetAnalysisWorkflow — /api/v1/fleet
+export const fleet = {
+  // start: @WorkflowMethod analyzeFleet(FleetAnalysisRequest{region}) -> StartFleetAnalysisResponse{analysisId, message}
+  start: (region) => request('POST', '/api/v1/fleet', { region }),
+  // query: @QueryMethod getStatus() -> FleetAnalysisState
+  getStatus: (analysisId) => request('GET', `/api/v1/fleet/${analysisId}`),
+}
+
 // Payment workflows — /api/v1/payment (ChargeWorkflow / RefundWorkflow).
 // Normally reached via Nexus from the booking flow; exposed directly per the "every workflow is
 // reachable from the app" rule. Both block on the workflow result ("await result" convention).

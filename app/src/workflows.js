@@ -5,6 +5,14 @@
 // to api.js, and add a page under pages/ wired into App.jsx's ROUTES.
 export const WORKFLOWS = [
   {
+    route: '/fleet',
+    icon: '🔋',
+    title: 'Fleet Analysis',
+    domain: 'fleet',
+    workflow: 'FleetAnalysisWorkflow',
+    tagline: 'Query battery sites, run the telemetry signature query, then open a ticket + alarm on the flaky service desk.',
+  },
+  {
     route: '/booking',
     icon: '✈',
     title: 'Trip Booking',

@@ -6,9 +6,11 @@ import Home from './pages/Home.jsx'
 import BookingPage from './pages/BookingPage.jsx'
 import ChargePage from './pages/ChargePage.jsx'
 import RefundPage from './pages/RefundPage.jsx'
+import FleetPage from './pages/FleetPage.jsx'
 
 // route -> page component. Keep in sync with app/src/workflows.js.
 const ROUTES = {
+  '/fleet': FleetPage,
   '/booking': BookingPage,
   '/charge': ChargePage,
   '/refund': RefundPage,

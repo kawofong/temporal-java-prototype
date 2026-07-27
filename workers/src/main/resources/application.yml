@@ -11,6 +11,8 @@ spring:
       packages:
         - io.temporal.prototype
     workers:
+      # The fleet monitoring workflow + its activities (query sites, telemetry, ticket, alarm).
+      - task-queue: fleet-task-queue
       # The booking orchestrator workflow + its activities (validate, reserve/cancel, issue).
       - task-queue: booking-task-queue
       # The payment Nexus service handler, plus the charge/refund workflows + activities it drives.
