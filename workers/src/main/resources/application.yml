@@ -19,3 +19,5 @@ spring:
         capacity:
           max-concurrent-nexus-task-executors: 100
           max-concurrent-nexus-task-pollers: 5
+      # The rule entity workflow + its store-sync activities (writeDb, writeCache).
+      - task-queue: rule-task-queue

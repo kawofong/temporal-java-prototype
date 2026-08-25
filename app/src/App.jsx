@@ -4,12 +4,14 @@ import { useEffect, useState } from 'react'
 import './App.css'
 import Home from './pages/Home.jsx'
 import BookingPage from './pages/BookingPage.jsx'
+import RulePage from './pages/RulePage.jsx'
 import ChargePage from './pages/ChargePage.jsx'
 import RefundPage from './pages/RefundPage.jsx'
 
 // route -> page component. Keep in sync with app/src/workflows.js.
 const ROUTES = {
   '/booking': BookingPage,
+  '/rules': RulePage,
   '/charge': ChargePage,
   '/refund': RefundPage,
 }

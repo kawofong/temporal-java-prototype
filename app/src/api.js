@@ -42,6 +42,30 @@ export const booking = {
     request('POST', `/api/v1/booking/${tripId}/itinerary`, update),
 }
 
+// RuleWorkflow (entity) — /api/v1/rules. One long-lived run per rule; edits/delete are updates that
+// each return the post-sync RuleState. list is Visibility-backed; copy is API-level (no workflow).
+export const rule = {
+  // start: @WorkflowMethod runRule(RuleState) <- StartRuleRequest{ruleId, condition, consequence, description}
+  start: (req) => request('POST', '/api/v1/rules', req),
+  // list (Visibility): GET /api/v1/rules[?status=ACTIVE|INACTIVE] -> [RuleSummary{ruleId, status}]
+  list: (status) => request('GET', status ? `/api/v1/rules?status=${status}` : '/api/v1/rules'),
+  // query: @QueryMethod getRule() -> RuleState
+  getRule: (ruleId) => request('GET', `/api/v1/rules/${ruleId}`),
+  // update: @UpdateMethod updateCondition(FieldUpdate{value}) -> RuleState
+  updateCondition: (ruleId, value) =>
+    request('POST', `/api/v1/rules/${ruleId}/updateCondition`, { value }),
+  // update: @UpdateMethod updateConsequence(FieldUpdate{value}) -> RuleState
+  updateConsequence: (ruleId, value) =>
+    request('POST', `/api/v1/rules/${ruleId}/updateConsequence`, { value }),
+  // update: @UpdateMethod updateDescription(FieldUpdate{value}) -> RuleState (blank clears it)
+  updateDescription: (ruleId, value) =>
+    request('POST', `/api/v1/rules/${ruleId}/updateDescription`, { value }),
+  // update: @UpdateMethod deleteRule() -> RuleState (INACTIVE)
+  deleteRule: (ruleId) => request('POST', `/api/v1/rules/${ruleId}/deleteRule`),
+  // copy (API-level): POST /api/v1/rules/{ruleId}/copy -> StartRuleResponse{ruleId} (new id)
+  copy: (ruleId) => request('POST', `/api/v1/rules/${ruleId}/copy`),
+}
+
 // Payment workflows — /api/v1/payment (ChargeWorkflow / RefundWorkflow).
 // Normally reached via Nexus from the booking flow; exposed directly per the "every workflow is
 // reachable from the app" rule. Both block on the workflow result ("await result" convention).

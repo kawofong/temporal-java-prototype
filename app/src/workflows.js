@@ -13,6 +13,14 @@ export const WORKFLOWS = [
     tagline: 'Reserve flight + hotel in parallel, confirm the price, pay over Nexus — with Saga compensation.',
   },
   {
+    route: '/rules',
+    icon: '▤',
+    title: 'Rule Entity',
+    domain: 'rule',
+    workflow: 'RuleWorkflow',
+    tagline: 'Long-lived entity per rule: edits re-sync DB + cache in parallel, versioned; list via Visibility.',
+  },
+  {
     route: '/charge',
     icon: '⚙',
     title: 'Payment Charge',

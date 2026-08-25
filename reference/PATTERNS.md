@@ -38,10 +38,30 @@ no longer need the reference.
 | **`TestWorkflowEnvironment` harness** | `booking/BookingWorkflowTest.java` | Per-queue workers, in-process Nexus endpoint, time-skipping via `getResult`; covers the happy path + all three compensation paths. |
 | **Worker wiring guard** | `WorkerWiringTest.java` | Fails if an `@ActivityImpl`/`@NexusServiceImpl` forgot `@Component`. |
 
+## Entity workflow (the `rule` domain)
+
+A second worked example, `io.temporal.prototype.rule`, is a **long-lived entity workflow**: one run
+per business rule holds that rule's state as the source of truth across create → edit → delete, and
+re-syncs every change to two flaky stores (DB + cache) in parallel. It demonstrates the primitives
+the booking flow doesn't.
+
+| Pattern | Where | Notes |
+|---|---|---|
+| **Entity workflow (state as source of truth)** | `rule/RuleWorkflowImpl.java` | One run per `ruleId`; `@WorkflowMethod` takes the full `RuleState` so continue-as-new can carry `version`/`status`. |
+| **In-workflow validation (no activity)** | `RuleWorkflowImpl.validate` | Plain in-memory checks throw `ApplicationFailure.newNonRetryableFailure` → the run fails on its first task before any write. |
+| **Update handlers + a command loop** | `RuleWorkflowImpl` (`updateCondition`/`updateConsequence`/`updateDescription`/`deleteRule`) | Each handler enqueues a command with a deterministic `commandId` and awaits **its own** outcome (not `queue.isEmpty()`), so a fast edit isn't blocked behind a slow one. The loop drains one command at a time, keeping writes serialized and the version sequence deterministic. |
+| **Update validators** | `validateUpdateCondition` etc. | Reject blank values (blank allowed for description) or any edit once deletion is requested. |
+| **Parallel activities (default infinite retries)** | `RuleWorkflowImpl.syncStores` | `Async.procedure(writeDb…)` + `Async.procedure(writeCache…)` → `Promise.allOf(...).get()`, keyed on `(ruleId, version)` so retries are idempotent. |
+| **Continue-as-new** | `RuleWorkflowImpl.runRule` | On `isContinueAsNewSuggested()` with an empty queue, `await(isEveryHandlerFinished)` then `continueAsNew(state)`, so the entity history stays bounded. |
+| **Typed search attributes (Visibility)** | `rule/RuleSearchAttributes.java` | `ruleStatus` via `SearchAttributeKey`/`upsertTypedSearchAttributes` (the non-deprecated API). |
+| **Visibility list query** | `rule/RuleVisibilityQuery.java`, `api/RuleService.list` | Pure query-string builder (unit-tested in isolation) + `WorkflowClient.listExecutions`. `TestWorkflowEnvironment` has no `ListWorkflowExecutions`, so the list flow is verified on a real dev server. |
+| **API-level "copy" (not a workflow)** | `api/RuleService.copy` | Queries the source run and starts a second run; not durable between the two calls (accepted for the prototype). |
+| **Entity workflow test harness** | `rule/RuleWorkflowTest.java` | Create/query, the three edits, delete-completes, and validator rejections on the time-skipping env. |
+
 ## Primitives not shown here
 
-The example intentionally stays focused. When a spec needs one of these, follow the Temporal Java
+The examples intentionally stay focused. When a spec needs one of these, follow the Temporal Java
 docs and the rules in `CLAUDE.md`: **child workflows**, **durable timers** (`Workflow.sleep` /
-`Workflow.newTimer`), **continue-as-new** for unbounded histories, **schedules**, and **Visibility
-list + paging / batch operations** (which cannot be exercised on `TestWorkflowEnvironment` — verify
-against a real dev server).
+`Workflow.newTimer`), **schedules**, and **Visibility paging / batch operations** (Visibility list
+cannot be exercised on `TestWorkflowEnvironment` — verify against a real dev server). Continue-as-new
+and a basic Visibility list are now shown in the `rule` domain above.
