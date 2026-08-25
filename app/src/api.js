@@ -43,7 +43,8 @@ export const booking = {
 }
 
 // RuleWorkflow (entity) — /api/v1/rules. One long-lived run per rule; edits/delete are updates that
-// each return the post-sync RuleState. list is Visibility-backed; copy is API-level (no workflow).
+// each return the post-sync RuleState. forceContinueAsNew is a signal; list is Visibility-backed;
+// copy is API-level (no workflow).
 export const rule = {
   // start: @WorkflowMethod runRule(RuleState) <- StartRuleRequest{ruleId, condition, consequence, description}
   start: (req) => request('POST', '/api/v1/rules', req),
@@ -62,6 +63,9 @@ export const rule = {
     request('POST', `/api/v1/rules/${ruleId}/updateDescription`, { value }),
   // update: @UpdateMethod deleteRule() -> RuleState (INACTIVE)
   deleteRule: (ruleId) => request('POST', `/api/v1/rules/${ruleId}/deleteRule`),
+  // signal: @SignalMethod forceContinueAsNew() — rolls the entity onto a fresh run (202, no body)
+  forceContinueAsNew: (ruleId) =>
+    request('POST', `/api/v1/rules/${ruleId}/forceContinueAsNew`),
   // copy (API-level): POST /api/v1/rules/{ruleId}/copy -> StartRuleResponse{ruleId} (new id)
   copy: (ruleId) => request('POST', `/api/v1/rules/${ruleId}/copy`),
 }

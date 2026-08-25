@@ -80,6 +80,13 @@ public class RuleService {
         return stub(ruleId).deleteRule();
     }
 
+    // Signal: roll the entity onto a fresh run (e.g. to move it onto a newer workflow build). The
+    // stub above is keyed on the workflow id only, so every later call follows the rule across the
+    // roll without the caller knowing a new run exists.
+    public void forceContinueAsNew(String ruleId) {
+        stub(ruleId).forceContinueAsNew();
+    }
+
     // Visibility list. Recovers each ruleId from the workflow id and reads the ruleStatus attribute.
     // Not exercisable on TestWorkflowEnvironment (no ListWorkflowExecutions) — verified on a dev server.
     public List<RuleSummary> list(RuleStatus status) {

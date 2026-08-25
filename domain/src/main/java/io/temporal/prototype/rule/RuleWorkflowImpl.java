@@ -2,7 +2,8 @@
 // every create/edit/delete, re-syncs the rule to two flaky stores (DB + cache) in parallel. Edits
 // arrive as updates that enqueue a command and await only their own outcome; a single-command drain
 // loop serializes the writes and keeps the version sequence deterministic. Continue-as-new keeps the
-// otherwise-unbounded entity history in check.
+// otherwise-unbounded entity history in check — weekly, on demand via signal, or when the server
+// suggests it.
 package io.temporal.prototype.rule;
 
 import io.temporal.activity.ActivityOptions;
@@ -19,9 +20,8 @@ import io.temporal.workflow.Async;
 import io.temporal.workflow.Promise;
 import io.temporal.workflow.Workflow;
 import io.temporal.workflow.WorkflowInit;
+import io.temporal.workflow.WorkflowQueue;
 import java.time.Duration;
-import java.util.ArrayDeque;
-import java.util.Deque;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -29,19 +29,27 @@ import java.util.UUID;
 @WorkflowImpl(taskQueues = TaskQueues.RULE_TASK_QUEUE)
 public class RuleWorkflowImpl implements RuleWorkflow {
 
+    // How long a single run serves the entity before handing off to a fresh one.
+    static final Duration CONTINUE_AS_NEW_INTERVAL = Duration.ofDays(7);
+    // static final Duration CONTINUE_AS_NEW_INTERVAL = Duration.ofSeconds(30);
+
     private final RuleState state;
 
-    // A plain Deque, not a WorkflowQueue: workflow code is single-threaded (handlers interleave only
-    // at await points), so this is deterministic, and it gives us isEmpty()/size() for the loop
-    // condition and pendingCommands. Updates push here; the main loop drains one at a time.
-    private final Deque<Command> queue = new ArrayDeque<>();
+    private static final int QUEUE_CAPACITY = 100;
+
+    private final WorkflowQueue<Command> queue = Workflow.newWorkflowQueue(QUEUE_CAPACITY);
+    private int queueDepth = 0;
     // commandId -> outcome, so each update handler picks up exactly its own command's result.
     private final Map<String, CommandOutcome> outcomes = new HashMap<>();
     // Set once a delete has been accepted, so later edit/delete validators reject.
     private boolean deleteRequested = false;
+    // Set by the forceContinueAsNew signal; cleared implicitly, since each run starts a new instance.
+    private boolean forceContinueAsNew = false;
+    // Elapses CONTINUE_AS_NEW_INTERVAL into this run. Its completion is a workflow event, which is
+    // what re-evaluates the command loop's await condition — so the roll lands on time even when no
+    // edit ever arrives. Started in runRule, once per run.
+    private Promise<Void> continueAsNewTimer;
 
-    // No RetryOptions: the default policy (infinite exponential backoff) drives the flaky stores to
-    // success, so a sick store blocks the edit rather than failing it (see the spec's §7 trade-off).
     private final RuleActivities activities = Workflow.newActivityStub(
         RuleActivities.class,
         ActivityOptions.newBuilder()
@@ -50,7 +58,6 @@ public class RuleWorkflowImpl implements RuleWorkflow {
 
     @WorkflowInit
     public RuleWorkflowImpl(RuleState initial) {
-        // Copy so the caller's argument object is never mutated as the entity evolves.
         this.state = initial.copy();
     }
 
@@ -68,25 +75,29 @@ public class RuleWorkflowImpl implements RuleWorkflow {
             syncStores();
         }
 
+        // Per run, so every continued run gets a full interval of its own.
+        continueAsNewTimer = Workflow.newTimer(CONTINUE_AS_NEW_INTERVAL);
+
         while (true) {
-            Workflow.await(() -> !queue.isEmpty() || Workflow.getInfo().isContinueAsNewSuggested());
+            Workflow.await(() -> queue.peek() != null
+                || (shouldContinueAsNew() && Workflow.isEveryHandlerFinished()));
 
             // Drain one command at a time so the DB+cache writes serialize and versions stay ordered.
-            while (!queue.isEmpty()) {
-                Command command = queue.poll();
+            for (Command command = queue.poll(); command != null; command = queue.poll()) {
+                queueDepth--;
                 CommandOutcome outcome = process(command);
                 outcomes.put(command.commandId(), outcome);
 
-                // Delete committed: wait for any in-flight handler so no queued edit is abandoned,
-                // then end the run and return the final INACTIVE state.
+                // Delete committed: settle anything queued behind it, wait for those handlers to
+                // observe their outcome, then end the run and return the final INACTIVE state.
                 if (outcome.failure() == null && command.type() == CommandType.DELETE) {
+                    failCommandsQueuedBehindDelete();
                     Workflow.await(Workflow::isEveryHandlerFinished);
                     return state;
                 }
             }
 
-            if (Workflow.getInfo().isContinueAsNewSuggested()) {
-                Workflow.await(Workflow::isEveryHandlerFinished);
+            if (shouldContinueAsNew() && Workflow.isEveryHandlerFinished()) {
                 Workflow.continueAsNew(state);
             }
         }
@@ -139,24 +150,66 @@ public class RuleWorkflowImpl implements RuleWorkflow {
         }
     }
 
+    // ── Signals ──────────────────────────────────────────────────────────────────────────────
+
+    @Override
+    public void forceContinueAsNew() {
+        // Only flags the intent: the loop performs the roll at its next safe point (queue drained,
+        // handlers finished), so an in-flight edit still commits on this run.
+        forceContinueAsNew = true;
+    }
+
     @Override
     public RuleState getRule() {
         // Read-only: a fresh snapshot carrying the live queue depth; the canonical state is untouched.
-        return state.snapshot(queue.size());
+        return state.snapshot(queueDepth);
     }
 
     // ── Internals ────────────────────────────────────────────────────────────────────────────
 
+    // Whether this run should hand the entity over to a fresh one: an operator asked for it, the
+    // weekly interval elapsed, or history has grown enough for the server to suggest it. Read from
+    // the command loop's await condition, so every trigger here also wakes the loop.
+    private boolean shouldContinueAsNew() {
+        return forceContinueAsNew
+            || continueAsNewTimer.isCompleted()
+            || Workflow.getInfo().isContinueAsNewSuggested();
+    }
+
+    // Settles every command still queued when the rule was deleted. Their edits can no longer be
+    // applied, and the run is about to end — so each gets a failure to raise at its own caller.
+    // Without this the handler would wait forever on an outcome the loop will never record, which
+    // also means isEveryHandlerFinished would never come true.
+    private void failCommandsQueuedBehindDelete() {
+        for (Command abandoned = queue.poll(); abandoned != null; abandoned = queue.poll()) {
+            queueDepth--;
+            outcomes.put(
+                abandoned.commandId(),
+                CommandOutcome.failed(ApplicationFailure.newNonRetryableFailure(
+                    "rule " + state.getRuleId() + " was deleted before this edit was applied",
+                    "RuleDeleted")));
+        }
+    }
+
     // Enqueues one command with a deterministic id and blocks until the loop records ITS outcome.
     private RuleState enqueueAndAwait(CommandType type, String value) {
         String commandId = Workflow.randomUUID().toString();
-        queue.add(new Command(commandId, type, value));
+        // offer(), not the blocking put(): a handler parked inside put() on a full queue could still
+        // be waiting when a delete ends the run, stranding it on an outcome nobody will record.
+        // Failing the edit outright keeps every handler's fate decided by the loop alone.
+        if (!queue.offer(new Command(commandId, type, value))) {
+            throw ApplicationFailure.newNonRetryableFailure(
+                "rule " + state.getRuleId() + " has too many edits queued; retry shortly",
+                "RuleBusy");
+        }
+        queueDepth++;
         if (type == CommandType.DELETE) {
-            // Set here (not in the validator, which must stay read-only) so later validators reject.
+            // Set after the offer succeeds (and not in the validator, which must stay read-only), so
+            // a rejected delete does not leave the rule refusing every later edit.
             deleteRequested = true;
         }
-        // Wait only on our own command — not queue.isEmpty() or a shared marker, which would block
-        // this handler behind unrelated commands enqueued after it.
+        // Wait only on our own command — not on the queue draining or a shared marker, which would
+        // block this handler behind unrelated commands enqueued after it.
         Workflow.await(() -> outcomes.containsKey(commandId));
         CommandOutcome outcome = outcomes.remove(commandId); // remove keeps outcomes bounded
         if (outcome.failure() != null) {
@@ -165,9 +218,6 @@ public class RuleWorkflowImpl implements RuleWorkflow {
         return outcome.state();
     }
 
-    // Applies one command: mutate state, bump the version, re-sync both stores, and return the
-    // outcome. A permanent write failure is recorded against this one command only; the loop
-    // continues (with infinite retries this branch is effectively unreachable in the prototype).
     private CommandOutcome process(Command command) {
         switch (command.type()) {
             case UPDATE_CONDITION -> state.setCondition(command.value());
@@ -187,10 +237,9 @@ public class RuleWorkflowImpl implements RuleWorkflow {
         if (command.type() == CommandType.DELETE) {
             RuleSearchAttributes.upsertRuleStatus(RuleStatus.INACTIVE);
         }
-        return CommandOutcome.succeeded(state.snapshot(queue.size()));
+        return CommandOutcome.succeeded(state.snapshot(queueDepth));
     }
 
-    // Parallel fan-out: DB + cache written concurrently at the current version, both required.
     private void syncStores() {
         Promise<Void> db = Async.procedure(
             activities::writeDb, state.getRuleId(), state.getVersion(), state.copy());
@@ -200,7 +249,6 @@ public class RuleWorkflowImpl implements RuleWorkflow {
     }
 
     private void bumpVersion() {
-        // Versions are "v" + an incrementing integer (v1 -> v2 -> …).
         int next = Integer.parseInt(state.getVersion().substring(1)) + 1;
         state.setVersion("v" + next);
     }

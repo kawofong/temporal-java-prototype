@@ -1,13 +1,16 @@
 // Tests the RuleService WorkflowClient facade against an in-process TestWorkflowEnvironment:
-// create, query, the field edits, delete, idempotent re-start, and the API-level copy. The list
-// flow is not covered here (TestWorkflowEnvironment has no ListWorkflowExecutions).
+// create, query, the field edits, delete, idempotent re-start, the forceContinueAsNew signal, and
+// the API-level copy. The list flow is not covered here (TestWorkflowEnvironment has no
+// ListWorkflowExecutions).
 package io.temporal.prototype.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.temporal.api.enums.v1.IndexedValueType;
+import io.temporal.client.WorkflowTargetOptions;
 import io.temporal.prototype.rule.RuleActivitiesImpl;
 import io.temporal.prototype.rule.RuleSearchAttributes;
+import io.temporal.prototype.rule.RuleWorkflowId;
 import io.temporal.prototype.rule.RuleWorkflowImpl;
 import io.temporal.prototype.rule.TaskQueues;
 import io.temporal.prototype.rule.models.FieldUpdate;
@@ -15,6 +18,7 @@ import io.temporal.prototype.rule.models.RuleState;
 import io.temporal.prototype.rule.models.RuleStatus;
 import io.temporal.testing.TestWorkflowEnvironment;
 import io.temporal.worker.Worker;
+import java.time.Duration;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -102,6 +106,34 @@ class RuleServiceTest {
 
         RuleState deleted = service.deleteRule(ruleId);
         assertThat(deleted.getStatus()).isEqualTo(RuleStatus.INACTIVE);
+    }
+
+    // Run id of the rule's current run — it changes exactly when the entity continues-as-new.
+    private String currentRunId(String ruleId) {
+        return env.getWorkflowClient()
+            .newUntypedWorkflowStub(WorkflowTargetOptions.newBuilder()
+                .setWorkflowId(RuleWorkflowId.of(ruleId))
+                .build())
+            .describe()
+            .getExecution()
+            .getRunId();
+    }
+
+    @Test
+    void forceContinueAsNewRollsTheRunAndKeepsTheRuleUsable() {
+        String ruleId = UUID.randomUUID().toString();
+        service.start(request(ruleId));
+        service.updateCondition(ruleId, new FieldUpdate("temperature > 120"));
+        String firstRunId = currentRunId(ruleId);
+
+        service.forceContinueAsNew(ruleId);
+        env.sleep(Duration.ofSeconds(1));
+
+        assertThat(currentRunId(ruleId)).isNotEqualTo(firstRunId);
+        // The facade keeps addressing the rule by id, so it lands on the new run transparently.
+        assertThat(service.getRule(ruleId).getVersion()).isEqualTo("v2");
+        assertThat(service.updateConsequence(ruleId, new FieldUpdate("page on-call")).getVersion())
+            .isEqualTo("v3");
     }
 
     @Test

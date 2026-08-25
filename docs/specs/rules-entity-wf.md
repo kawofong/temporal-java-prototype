@@ -50,12 +50,26 @@ A business rule comprises:
    the default policy until they succeed. Mirrors the booking `reserve` step.
    - **Idempotency key:** `(ruleId, version)` — a retry after a partial success overwrites the same
      record rather than duplicating it.
-3. **Wait — the command loop.** `Workflow.await(() -> !queue.isEmpty())`. Each update handler stamps
+3. **Wait — the command loop.** `Workflow.await(() -> queue.peek() != null)` over a
+   `WorkflowQueue<Command>` (`Workflow.newWorkflowQueue(QUEUE_CAPACITY)`). Each update handler stamps
    its command with a unique `commandId` (`Workflow.randomUUID()` — deterministic in workflow code),
-   pushes it onto an async-safe queue, and then waits. The loop drains the queue **one command at a
-   time**, so the DB+cache writes are serialized and the version sequence is deterministic. (Update
-   handlers can interleave at await points, which is exactly why the work happens in the loop rather
-   than inside the handler.)
+   `offer`s it onto the queue, and then waits. The loop drains the queue **one command at a time**, so
+   the DB+cache writes are serialized and the version sequence is deterministic. (Update handlers can
+   interleave at await points, which is exactly why the work happens in the loop rather than inside
+   the handler.)
+
+   Two deliberate choices about how the queue is used:
+   - **`peek()`/`poll()`, not the blocking `take()`.** `take()` would park the loop on the queue
+     alone, so the continue-as-new triggers in §4 step 6 could never wake it and an idle rule would
+     never roll.
+   - **`offer()`, not the blocking `put()`.** A handler parked inside `put()` on a full queue could
+     still be waiting when a delete ends the run, stranding it on an outcome nobody will record. A
+     full queue instead fails that edit with a non-retryable `RuleBusy`, so every handler's fate stays
+     in the loop's hands. `QUEUE_CAPACITY` sits far above any real edit burst for one rule.
+
+   `WorkflowQueue` exposes no `size()`, so the `pendingCommands` depth reported to callers is tracked
+   in a counter beside the queue: incremented on a successful `offer`, decremented as each command is
+   polled off.
 4. **Per command:** bump `version` (`v1` → `v2` → …), apply the field change to in-memory state,
    re-run the parallel DB+cache write at the new version, then record the outcome in a
    `Map<String, CommandOutcome> outcomes` keyed by `commandId`.
@@ -63,7 +77,7 @@ A business rule comprises:
 
    ```java
    String commandId = Workflow.randomUUID().toString();
-   queue.add(new Command(commandId, field, value));
+   if (!queue.offer(new Command(commandId, field, value))) throw /* RuleBusy */;
    Workflow.await(() -> outcomes.containsKey(commandId));
    CommandOutcome outcome = outcomes.remove(commandId);   // remove: keeps state bounded
    if (outcome.failure() != null) throw outcome.failure();
@@ -75,14 +89,34 @@ A business rule comprises:
    a slow one queued behind it. Removing the entry once read keeps `outcomes` from growing with the
    run. If a command's writes fail permanently, its outcome carries the failure and only *that*
    handler throws; the loop continues.
-6. **Continue-as-new.** When `Workflow.getInfo().isContinueAsNewSuggested()` and the queue is empty,
-   `Workflow.await(Workflow::isEveryHandlerFinished)` — which also guarantees no handler is still
-   waiting on an `outcomes` entry — then continue-as-new carrying `RuleState`. An entity workflow's
-   history is otherwise unbounded.
+6. **Continue-as-new.** A single predicate, `shouldContinueAsNew()`, is true when **any** of three
+   things holds:
+   - a **7-day timer** started once per run has completed (`Workflow.newTimer(CONTINUE_AS_NEW_INTERVAL)`),
+   - the **`forceContinueAsNew` signal** has been received (§5), or
+   - `Workflow.getInfo().isContinueAsNewSuggested()` — the server's history-size hint.
+
+   The predicate is read inside the command loop's `Workflow.await`, so each trigger also *wakes* the
+   loop: a timer completing is a workflow event, which is why an idle rule still rolls on schedule.
+   The roll only happens with the queue empty **and** `Workflow.isEveryHandlerFinished()` — both
+   evaluated as part of the `await` **condition**, never awaited on their own — then continue-as-new
+   carrying `RuleState`.
+
+   That distinction is load-bearing. A handler only finishes once the loop records its outcome, so a
+   blocking `Workflow.await(Workflow::isEveryHandlerFinished)` before the roll would deadlock against
+   any edit arriving in that window: the loop waits for the handler, the handler waits for the loop.
+   As a condition it merely re-evaluates — the loop wakes on the queued edit, drains it, and rolls on
+   the next pass.
+
+   Why a fixed cadence and not just the server hint: a rule can sit idle for months, so history size
+   alone would leave one run — and the workflow build it is pinned to — alive indefinitely. The timer
+   is restarted per run, so every continued run gets a full interval.
 7. **Delete.** `deleteRule` enqueues a `DELETE` command and waits on its own `commandId` like any
    other handler. Processing it sets `status = INACTIVE`, bumps the version, and syncs both stores a
-   final time; the loop then exits. Before returning,
-   `Workflow.await(Workflow::isEveryHandlerFinished)` so no queued edit is abandoned.
+   final time; the loop then exits. Anything still queued behind the delete can never be applied, so
+   before returning each is settled with a non-retryable `RuleDeleted` failure raised at its own
+   caller — leaving them unsettled would strand those handlers on an outcome the loop will never
+   record. Only then is `Workflow.await(Workflow::isEveryHandlerFinished)` safe here (unlike before a
+   roll): the delete validator already rejects every new edit, so nothing more can enqueue.
 8. **Copy Rule — API-level, not a workflow.** `POST /api/v1/rules/{ruleId}/copy` queries the source
    rule via the client, mints a new uuid, and starts a second `RuleWorkflow` with the same
    `condition`/`consequence`/`description` at `v1` / `ACTIVE`. **Not durable between the two calls** —
@@ -90,7 +124,12 @@ A business rule comprises:
 
 ## 5. Signals / queries / updates
 
-- **Signals:** none.
+- **Signals:**
+  - `forceContinueAsNew()` — rolls the entity onto a fresh run at the next safe point (queue drained,
+    handlers finished), so a long-lived rule can be moved onto a newer workflow build on demand
+    instead of waiting out the 7-day cadence. Fire-and-forget and idempotent: it only sets a flag,
+    the rule's state and `version` carry over untouched, and re-sending it while a roll is pending
+    changes nothing.
 - **Queries:**
   - `getRule() → RuleState`
 - **Updates** (each returns the post-sync `RuleState`, so the caller sees the new version):
@@ -100,7 +139,8 @@ A business rule comprises:
   - `updateDescription(FieldUpdate) → RuleState` — blank allowed (clears the description); rejected
     after deletion
   - `deleteRule() → RuleState` — idempotent; a second call on an already-deleting rule is rejected
-    by the validator
+    by the validator. An edit that loses the race and is still queued when the delete commits fails
+    with `RuleDeleted` rather than hanging (§4 step 7)
 
 Each update blocks until **its own** command is processed (§4 step 5) — never until the queue
 drains — so the response reflects committed state without inheriting the latency of commands queued
@@ -168,5 +208,6 @@ Derived mechanically from §2/§5 per the *Workflow ⇄ app contract parity* sta
 | `updateConsequence` | `POST /api/v1/rules/{ruleId}/updateConsequence` |
 | `updateDescription` | `POST /api/v1/rules/{ruleId}/updateDescription` |
 | `deleteRule` | `POST /api/v1/rules/{ruleId}/deleteRule` |
+| `forceContinueAsNew` | `POST /api/v1/rules/{ruleId}/forceContinueAsNew` — 202, no body (signal) |
 | list (Visibility) | `GET /api/v1/rules` — beyond the fixed conventions; backed by §9 |
 | copy | `POST /api/v1/rules/{ruleId}/copy` — beyond the fixed conventions; API-level, no workflow |

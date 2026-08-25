@@ -1,6 +1,7 @@
 // Rule entity workflow page: create a rule, list rules (Visibility), watch one (query, polled), edit
-// its fields / delete it (updates), and copy it (API-level). Drives RuleWorkflow through
-// app/src/api.js. Each edit returns the post-sync state, so the version bumps as writes commit.
+// its fields / delete it (updates), roll it onto a new run (signal), and copy it (API-level). Drives
+// RuleWorkflow through app/src/api.js. Each edit returns the post-sync state, so the version bumps
+// as writes commit.
 import { useEffect, useRef, useState } from 'react'
 import Layout from '../components/Layout.jsx'
 import { rule } from '../api.js'
@@ -194,7 +195,26 @@ export default function RulePage() {
 
             <div className="action">
               <label className="field-label">
-                LIFECYCLE <span className="tag tag--signal">update</span>
+                ROLL ONTO A NEW RUN <span className="tag tag--signal">signal</span>
+              </label>
+              <p className="hint">
+                Continue-as-new on demand, to move the rule onto a newer worker build. State and
+                version carry over; happens on its own every 7 days.
+              </p>
+              <button
+                className="btn btn--gold"
+                disabled={!active}
+                onClick={call(() => rule.forceContinueAsNew(ruleId))}
+              >
+                ⟳ FORCE CONTINUE-AS-NEW
+              </button>
+            </div>
+
+            <hr className="divider" />
+
+            <div className="action">
+              <label className="field-label">
+                LIFECYCLE <span className="tag tag--update">update</span>
               </label>
               <button className="btn btn--primary" onClick={copy}>⧉ COPY RULE</button>
               <button className="btn btn--gold" disabled={!active} onClick={call(() => rule.deleteRule(ruleId))}>

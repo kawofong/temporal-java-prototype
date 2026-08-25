@@ -6,6 +6,7 @@ package io.temporal.prototype.rule;
 import io.temporal.prototype.rule.models.FieldUpdate;
 import io.temporal.prototype.rule.models.RuleState;
 import io.temporal.workflow.QueryMethod;
+import io.temporal.workflow.SignalMethod;
 import io.temporal.workflow.UpdateMethod;
 import io.temporal.workflow.UpdateValidatorMethod;
 import io.temporal.workflow.WorkflowInterface;
@@ -52,4 +53,10 @@ public interface RuleWorkflow {
 
     @UpdateValidatorMethod(updateName = "deleteRule")
     void validateDeleteRule();
+
+    // Rolls the entity onto a fresh run at the next safe point, so a long-lived rule can be moved
+    // onto a newer workflow build on demand instead of waiting out the weekly roll. Fire-and-forget:
+    // the rule's state (including its version) carries over untouched, so this is safe to re-send.
+    @SignalMethod
+    void forceContinueAsNew();
 }

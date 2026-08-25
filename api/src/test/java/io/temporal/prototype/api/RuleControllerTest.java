@@ -1,6 +1,7 @@
 // Web-layer tests for RuleController using standalone MockMvc (no Spring context, so the Temporal
 // client auto-config is not loaded). Verifies request/response mapping for create, list, query, the
-// three edits, delete, copy, and the 400 path via GlobalExceptionHandler.
+// three edits, delete, the forceContinueAsNew signal, copy, and the 400 path via
+// GlobalExceptionHandler.
 package io.temporal.prototype.api;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -116,6 +117,13 @@ class RuleControllerTest {
         mockMvc.perform(post("/api/v1/rules/r1/deleteRule"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.status").value("INACTIVE"));
+    }
+
+    @Test
+    void forceContinueAsNewReturns202() throws Exception {
+        mockMvc.perform(post("/api/v1/rules/r1/forceContinueAsNew"))
+            .andExpect(status().isAccepted());
+        Mockito.verify(service).forceContinueAsNew("r1");
     }
 
     @Test

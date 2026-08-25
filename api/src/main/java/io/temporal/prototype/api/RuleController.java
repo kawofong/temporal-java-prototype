@@ -68,6 +68,14 @@ public class RuleController {
         return ruleService.deleteRule(ruleId);
     }
 
+    // Signal: fire-and-forget, so 202 like the booking signals — the roll happens once the rule's
+    // queue is drained, and the caller keeps using the same ruleId either way.
+    @PostMapping("/{ruleId}/forceContinueAsNew")
+    public ResponseEntity<Void> forceContinueAsNew(@PathVariable String ruleId) {
+        ruleService.forceContinueAsNew(ruleId);
+        return ResponseEntity.accepted().build();
+    }
+
     // Copy Rule (API-level, no workflow): starts a new run cloned from the source; returns the new id.
     @PostMapping("/{ruleId}/copy")
     public ResponseEntity<StartRuleResponse> copy(@PathVariable String ruleId) {
