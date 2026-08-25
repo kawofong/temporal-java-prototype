@@ -60,11 +60,9 @@ public class RuleWorkflowImpl implements RuleWorkflow {
         // validates and does the initial v1 write.
         boolean freshStart = Workflow.getInfo().getContinuedExecutionRunId().isEmpty();
         if (freshStart) {
-            // In-workflow validation (not an activity — it touches no external system). A rejection
-            // fails the run on its first workflow task, before any store write.
             validate();
         }
-        // Re-establish the search attribute on every run so it survives continue-as-new.
+
         RuleSearchAttributes.upsertRuleStatus(state.getStatus());
         if (freshStart) {
             syncStores();
@@ -78,16 +76,15 @@ public class RuleWorkflowImpl implements RuleWorkflow {
                 Command command = queue.poll();
                 CommandOutcome outcome = process(command);
                 outcomes.put(command.commandId(), outcome);
+
+                // Delete committed: wait for any in-flight handler so no queued edit is abandoned,
+                // then end the run and return the final INACTIVE state.
                 if (outcome.failure() == null && command.type() == CommandType.DELETE) {
-                    // Delete committed: wait for any in-flight handler so no queued edit is abandoned,
-                    // then end the run and return the final INACTIVE state.
                     Workflow.await(Workflow::isEveryHandlerFinished);
                     return state;
                 }
             }
 
-            // Queue drained and history is large: carry current state into a fresh run. Waiting for
-            // handlers also guarantees none is still parked on an outcomes entry.
             if (Workflow.getInfo().isContinueAsNewSuggested()) {
                 Workflow.await(Workflow::isEveryHandlerFinished);
                 Workflow.continueAsNew(state);
